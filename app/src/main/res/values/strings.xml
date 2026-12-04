@@ -1,9 +1,7 @@
 <resources>
     <string name="app_name">Alerte Batterie</string>
-    <string name="notification_channel_name">Surveillance de la batterie</string>
-    <string name="notification_channel_desc">Notifie l\'état du moniteur de batterie et émet les alertes</string>
-    <string name="notification_alert_title">Batterie faible (&lt; %1$d%%)</string>
-    <string name="notification_alert_text">Attention, votre batterie est à %1$d%%. Bip sonore émis !</string>
-    <string name="notification_service_title">Surveillance batterie active</string>
-    <string name="notification_service_text">Niveau actuel : %1$d%% (seuil d\'alerte : %2$d%%)</string>
+    <string name="channel_monitor_name">Moniteur de batterie actif</string>
+    <string name="channel_monitor_desc">Notification permanente indiquant que la surveillance de batterie est en cours</string>
+    <string name="channel_alert_name">Alerte batterie critique</string>
+    <string name="channel_alert_desc">Alertes sonores critiques lorsque la batterie descend sous le seuil configuré</string>
 </resources>

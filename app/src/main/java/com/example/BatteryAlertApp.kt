@@ -17,23 +17,21 @@ class BatteryAlertApp : Application() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-            // Channel 1: Ongoing Foreground Service Monitor
             val monitorChannel = NotificationChannel(
                 CHANNEL_MONITOR_ID,
-                "Moniteur de Batterie Actif",
+                getString(R.string.channel_monitor_name),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Notification permanente indiquant que la surveillance de batterie est en cours"
+                description = getString(R.string.channel_monitor_desc)
                 setShowBadge(false)
             }
 
-            // Channel 2: High Priority Critical Battery Alert
             val alertChannel = NotificationChannel(
                 CHANNEL_ALERT_ID,
-                "Alerte Batterie Critique (<20%)",
+                getString(R.string.channel_alert_name),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alertes sonores critiques lorsque la batterie descend sous le seuil d'alerte"
+                description = getString(R.string.channel_alert_desc)
                 enableVibration(true)
                 setShowBadge(true)
             }

@@ -7,14 +7,8 @@ import android.os.BatteryManager
 
 data class BatteryInfo(
     val level: Int = 100,
-    val isCharging: Boolean = false,
-    val isPlugged: Boolean = false
+    val isCharging: Boolean = false
 ) {
-    val isLow: Boolean
-        get() = level <= 20
-
-    fun isUnderThreshold(threshold: Int): Boolean = level <= threshold
-
     companion object {
         fun fromIntent(intent: Intent?): BatteryInfo {
             if (intent == null) return BatteryInfo()
@@ -29,10 +23,7 @@ data class BatteryInfo(
 
             val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
             val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
-            val isPlugged = plugged > 0 ||
-                    plugged == BatteryManager.BATTERY_PLUGGED_AC ||
-                    plugged == BatteryManager.BATTERY_PLUGGED_USB ||
-                    plugged == BatteryManager.BATTERY_PLUGGED_WIRELESS
+            val isPlugged = plugged > 0
 
             val isCharging = isPlugged ||
                     status == BatteryManager.BATTERY_STATUS_CHARGING ||
@@ -40,8 +31,7 @@ data class BatteryInfo(
 
             return BatteryInfo(
                 level = level.coerceIn(0, 100),
-                isCharging = isCharging,
-                isPlugged = isPlugged
+                isCharging = isCharging
             )
         }
 

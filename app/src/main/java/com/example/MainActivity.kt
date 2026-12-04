@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.AlertSoundType
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.theme.BatteryRed
 import com.example.ui.theme.MyApplicationTheme
@@ -72,6 +73,9 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.RequestPermission()
                 ) { isGranted ->
                     hasNotificationPermission = isGranted
+                    if (isGranted) {
+                        viewModel.onNotificationPermissionGranted()
+                    }
                 }
 
                 LaunchedEffect(Unit) {
@@ -98,7 +102,7 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.testTag("top_bar_test_beep_button")
                                 ) {
                                     Icon(
-                                        imageVector = if (settings.alertSoundType == com.example.data.AlertSoundType.SENSUAL_VOICE) {
+                                        imageVector = if (settings.alertSoundType == AlertSoundType.SENSUAL_VOICE) {
                                             Icons.Default.RecordVoiceOver
                                         } else {
                                             Icons.AutoMirrored.Filled.VolumeUp

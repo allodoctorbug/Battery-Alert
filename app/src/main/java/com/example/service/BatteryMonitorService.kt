@@ -16,11 +16,14 @@ import androidx.core.app.NotificationCompat
 import com.example.BatteryAlertApp
 import com.example.MainActivity
 import com.example.audio.BuzzerManager
+import com.example.data.AlertSoundType
 import com.example.data.BatteryInfo
 import com.example.data.PreferencesManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,20 +36,23 @@ class BatteryMonitorService : Service() {
     private lateinit var prefsManager: PreferencesManager
     private var powerManager: PowerManager? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private val serviceScope = CoroutineScope(Dispatchers.Main)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var alertLoopJob: Job? = null
+    private var isForegroundActive = false
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val action = intent?.action
-            if (action == Intent.ACTION_BATTERY_CHANGED) {
-                handleBatteryChanged(intent)
-            } else if (action == Intent.ACTION_POWER_CONNECTED || action == Intent.ACTION_POWER_DISCONNECTED) {
-                context?.let { ctx ->
-                    val info = BatteryInfo.getCurrent(ctx)
-                    _currentBatteryInfo.value = info
-                    updateMonitorNotification(info)
-                    checkAndManageAlertLoop(info)
+            when (intent?.action) {
+                Intent.ACTION_BATTERY_CHANGED -> handleBatteryChanged(intent)
+                Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED -> {
+                    context?.let { ctx ->
+                        val info = BatteryInfo.getCurrent(ctx)
+                        _currentBatteryInfo.value = info
+                        if (isForegroundActive) {
+                            updateMonitorNotification(info)
+                        }
+                        checkAndManageAlertLoop(info)
+                    }
                 }
             }
         }
@@ -65,11 +71,12 @@ class BatteryMonitorService : Service() {
         registerReceiver(batteryReceiver, filter)
         _isServiceRunning.value = true
 
-        // React immediately if user alters threshold, ignoreWhenCharging or duration in the UI
         serviceScope.launch {
             prefsManager.settingsFlow.collect {
                 val currentInfo = _currentBatteryInfo.value
-                updateMonitorNotification(currentInfo)
+                if (isForegroundActive) {
+                    updateMonitorNotification(currentInfo)
+                }
                 checkAndManageAlertLoop(currentInfo)
             }
         }
@@ -87,71 +94,80 @@ class BatteryMonitorService : Service() {
                 dismissCriticalAlertNotification()
                 return START_STICKY
             }
+            ACTION_REFRESH_NOTIFICATION -> {
+                if (isForegroundActive) {
+                    updateMonitorNotification(_currentBatteryInfo.value)
+                }
+                return START_STICKY
+            }
         }
-
-        startInForeground()
 
         val initialInfo = BatteryInfo.getCurrent(this)
         _currentBatteryInfo.value = initialInfo
-        updateMonitorNotification(initialInfo)
+        startInForeground(initialInfo)
         checkAndManageAlertLoop(initialInfo)
 
         return START_STICKY
     }
 
-    private fun startInForeground() {
-        val initialNotification = buildMonitorNotification(BatteryInfo.getCurrent(this))
+    private fun startInForeground(info: BatteryInfo) {
+        val initialNotification = buildMonitorNotification(info)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    MONITOR_NOTIFICATION_ID,
-                    initialNotification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
-            } else {
-                startForeground(MONITOR_NOTIFICATION_ID, initialNotification)
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                MONITOR_NOTIFICATION_ID,
+                initialNotification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
         } else {
             startForeground(MONITOR_NOTIFICATION_ID, initialNotification)
         }
+        isForegroundActive = true
     }
 
     private fun handleBatteryChanged(intent: Intent) {
         val batteryInfo = BatteryInfo.fromIntent(intent)
         _currentBatteryInfo.value = batteryInfo
-        updateMonitorNotification(batteryInfo)
+        if (isForegroundActive) {
+            updateMonitorNotification(batteryInfo)
+        }
         checkAndManageAlertLoop(batteryInfo)
     }
 
-    private fun checkAndManageAlertLoop(batteryInfo: BatteryInfo) {
+    private fun isConditionCritical(batteryInfo: BatteryInfo): Boolean {
         val settings = prefsManager.settingsFlow.value
-        val isCritical = batteryInfo.level <= settings.thresholdPercent &&
+        return batteryInfo.level <= settings.thresholdPercent &&
                 !(batteryInfo.isCharging && settings.ignoreWhenCharging)
+    }
 
-        if (isCritical) {
+    private fun checkAndManageAlertLoop(batteryInfo: BatteryInfo) {
+        if (isConditionCritical(batteryInfo)) {
             if (alertLoopJob == null || alertLoopJob?.isActive == false) {
                 alertLoopJob = serviceScope.launch {
                     while (isActive) {
                         val currentSettings = prefsManager.settingsFlow.value
                         val currentInfo = _currentBatteryInfo.value
-                        val isStillCritical = currentInfo.level <= currentSettings.thresholdPercent &&
-                                !(currentInfo.isCharging && currentSettings.ignoreWhenCharging)
 
-                        if (!isStillCritical) {
+                        if (!isConditionCritical(currentInfo)) {
                             stopAlertLoop()
                             break
                         }
 
-                        triggerAlert(currentInfo.level)
+                        val now = System.currentTimeMillis()
+                        val intervalMs = (currentSettings.beepIntervalSeconds * 1000L).coerceAtLeast(10_000L)
+                        val lastAlert = prefsManager.lastAlertTimestamp
+                        val elapsed = now - lastAlert
 
-                        val delayMs = (currentSettings.beepIntervalSeconds * 1000L).coerceAtLeast(5000L)
-                        delay(delayMs)
+                        if (lastAlert == 0L || elapsed >= intervalMs) {
+                            triggerAlert(currentInfo.level)
+                        }
+
+                        // Poll every 2s so slider changes to interval apply smoothly without restarting alerts
+                        delay(2000L)
                     }
                 }
             }
         } else {
-            // Dismiss notification and cancel any ongoing beep immediately
             stopAlertLoop()
         }
     }
@@ -159,11 +175,7 @@ class BatteryMonitorService : Service() {
     private fun stopAlertLoop() {
         alertLoopJob?.cancel()
         alertLoopJob = null
-        try {
-            wakeLock?.let {
-                if (it.isHeld) it.release()
-            }
-        } catch (_: Exception) {}
+        releaseWakeLock()
         BuzzerManager.stop()
         dismissCriticalAlertNotification()
     }
@@ -180,15 +192,18 @@ class BatteryMonitorService : Service() {
     private fun triggerAlert(level: Int) {
         val settings = prefsManager.settingsFlow.value
         val currentInfo = _currentBatteryInfo.value
-        val isStillCritical = currentInfo.level <= settings.thresholdPercent &&
-                !(currentInfo.isCharging && settings.ignoreWhenCharging)
 
-        if (!isStillCritical) {
+        if (!isConditionCritical(currentInfo)) {
             stopAlertLoop()
             return
         }
 
-        acquireWakeLock(8000L)
+        val wakeLockDuration = if (settings.alertSoundType == AlertSoundType.SENSUAL_VOICE) {
+            4000L
+        } else {
+            (settings.beepDurationMs + 1500L).coerceAtLeast(3000L)
+        }
+        acquireWakeLock(wakeLockDuration)
 
         BuzzerManager.playAlert(
             context = this,
@@ -226,8 +241,8 @@ class BatteryMonitorService : Service() {
         val settings = prefsManager.settingsFlow.value
         val title = "Batterie Critique : $level% !"
         val soundLabel = when (settings.alertSoundType) {
-            com.example.data.AlertSoundType.SENSUAL_VOICE -> "Voix : « Batterie déchargée »"
-            com.example.data.AlertSoundType.BEEP -> "Bip sonore"
+            AlertSoundType.SENSUAL_VOICE -> "Voix : « Batterie déchargée »"
+            AlertSoundType.BEEP -> "Bip sonore"
         }
         val message = "Batterie sous ${settings.thresholdPercent}%. $soundLabel répété toutes les ${formatDelay(settings.beepIntervalSeconds)}."
 
@@ -273,7 +288,7 @@ class BatteryMonitorService : Service() {
         )
 
         val settings = prefsManager.settingsFlow.value
-        val chargeText = if (info.isCharging) " (En charge sur secteur)" else ""
+        val chargeText = if (info.isCharging) " (En charge)" else ""
         val content = "Niveau : ${info.level}%$chargeText • Seuil : ${settings.thresholdPercent}% • Délai : ${formatDelay(settings.beepIntervalSeconds)}"
 
         return NotificationCompat.Builder(this, BatteryAlertApp.CHANNEL_MONITOR_ID)
@@ -296,8 +311,10 @@ class BatteryMonitorService : Service() {
             if (wakeLock == null) {
                 wakeLock = powerManager?.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK,
-                    "BatteryAlertApp:BeepWakeLock"
-                )
+                    "BatteryAlertApp:AlertWakeLock"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
             }
             wakeLock?.acquire(durationMs)
         } catch (e: Exception) {
@@ -305,9 +322,18 @@ class BatteryMonitorService : Service() {
         }
     }
 
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let {
+                if (it.isHeld) it.release()
+            }
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
-        super.onDestroy()
+        isForegroundActive = false
         stopAlertLoop()
+        serviceScope.cancel()
         try {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.cancel(ALERT_NOTIFICATION_ID)
@@ -316,13 +342,10 @@ class BatteryMonitorService : Service() {
         try {
             unregisterReceiver(batteryReceiver)
         } catch (_: Exception) {}
-        try {
-            wakeLock?.let {
-                if (it.isHeld) it.release()
-            }
-        } catch (_: Exception) {}
+        releaseWakeLock()
         BuzzerManager.stop()
         _isServiceRunning.value = false
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -334,12 +357,17 @@ class BatteryMonitorService : Service() {
         const val ACTION_START_SERVICE = "com.example.action.START_SERVICE"
         const val ACTION_STOP_SERVICE = "com.example.action.STOP_SERVICE"
         const val ACTION_STOP_BEEP = "com.example.action.STOP_BEEP"
+        const val ACTION_REFRESH_NOTIFICATION = "com.example.action.REFRESH_NOTIFICATION"
 
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
 
         private val _currentBatteryInfo = MutableStateFlow(BatteryInfo())
         val currentBatteryInfo: StateFlow<BatteryInfo> = _currentBatteryInfo.asStateFlow()
+
+        fun refreshBatteryInfo(context: Context) {
+            _currentBatteryInfo.value = BatteryInfo.getCurrent(context)
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, BatteryMonitorService::class.java).apply {
@@ -357,6 +385,15 @@ class BatteryMonitorService : Service() {
                 action = ACTION_STOP_SERVICE
             }
             context.startService(intent)
+        }
+
+        fun refreshNotification(context: Context) {
+            if (_isServiceRunning.value) {
+                val intent = Intent(context, BatteryMonitorService::class.java).apply {
+                    action = ACTION_REFRESH_NOTIFICATION
+                }
+                context.startService(intent)
+            }
         }
     }
 }

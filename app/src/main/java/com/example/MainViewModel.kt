@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import com.example.audio.BuzzerManager
+import com.example.data.AlertSoundType
 import com.example.data.AppSettings
 import com.example.data.BatteryInfo
 import com.example.data.PreferencesManager
@@ -19,13 +20,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isBuzzerPlaying: StateFlow<Boolean> = BuzzerManager.isPlaying
 
     init {
-        val initialInfo = BatteryInfo.getCurrent(application)
-        if (BatteryMonitorService.currentBatteryInfo.value.level == 100 &&
-            !BatteryMonitorService.isServiceRunning.value
-        ) {
-            if (settings.value.backgroundServiceEnabled) {
-                BatteryMonitorService.start(application)
-            }
+        BatteryMonitorService.refreshBatteryInfo(application)
+        if (!BatteryMonitorService.isServiceRunning.value && settings.value.backgroundServiceEnabled) {
+            BatteryMonitorService.start(application)
         }
     }
 
@@ -58,8 +55,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings(settings.value.copy(ignoreWhenCharging = ignore))
     }
 
-    fun setAlertSoundType(type: com.example.data.AlertSoundType) {
+    fun setAlertSoundType(type: AlertSoundType) {
         updateSettings(settings.value.copy(alertSoundType = type))
+    }
+
+    fun onNotificationPermissionGranted() {
+        BatteryMonitorService.refreshNotification(getApplication())
     }
 
     fun playTestBeep() {

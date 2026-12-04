@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
@@ -55,6 +57,7 @@ import com.example.ui.theme.BatteryAmber
 import com.example.ui.theme.BatteryGreen
 import com.example.ui.theme.BatteryRed
 import com.example.ui.theme.PrimaryBlue
+import kotlin.math.roundToInt
 
 @Composable
 fun DashboardScreen(
@@ -80,6 +83,7 @@ fun DashboardScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -113,7 +117,7 @@ fun DashboardScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = BatteryAmber),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
-                            .height(28.dp)
+                            .height(30.dp)
                             .testTag("request_permission_button")
                     ) {
                         Text("Activer", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -138,7 +142,6 @@ fun DashboardScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Scalable Compact Gauge (98.dp)
                 BatteryGauge(
                     level = batteryInfo.level,
                     isCharging = batteryInfo.isCharging,
@@ -148,7 +151,6 @@ fun DashboardScreen(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                // Status info & Test/Stop Action Button
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -157,65 +159,40 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (batteryInfo.isCharging) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(BatteryGreen.copy(alpha = 0.2f))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "EN CHARGE",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BatteryGreen
-                                )
-                            }
-                        } else if (isCritical) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(BatteryRed.copy(alpha = 0.25f))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "CRITIQUE (<${settings.thresholdPercent}%)",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BatteryRed
-                                )
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(BatteryGreen.copy(alpha = 0.15f))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = if (isServiceRunning) "SURVEILLANCE ACTIVE" else "EN PAUSE",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isServiceRunning) BatteryGreen else Color.Gray
-                                )
-                            }
+                        val (badgeText, badgeColor, badgeBg) = when {
+                            batteryInfo.isCharging -> Triple("EN CHARGE", BatteryGreen, BatteryGreen.copy(alpha = 0.2f))
+                            isCritical -> Triple("CRITIQUE (<${settings.thresholdPercent}%)", BatteryRed, BatteryRed.copy(alpha = 0.25f))
+                            isServiceRunning -> Triple("SURVEILLANCE ACTIVE", BatteryGreen, BatteryGreen.copy(alpha = 0.15f))
+                            else -> Triple("EN PAUSE", Color.Gray, Color.Gray.copy(alpha = 0.15f))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(badgeBg)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeColor
+                            )
                         }
                     }
 
                     Text(
-                        text = if (batteryInfo.isCharging) {
-                            "En charge sur secteur • Alerte coupée"
-                        } else if (isCritical) {
-                            val sound = if (settings.alertSoundType == AlertSoundType.SENSUAL_VOICE) "Voix sensuelle" else "Bip"
-                            "$sound toutes les ${formatDelay(settings.beepIntervalSeconds)}"
-                        } else {
-                            "Alerte si niveau ≤ ${settings.thresholdPercent}%"
+                        text = when {
+                            batteryInfo.isCharging && settings.ignoreWhenCharging -> "En charge • Alerte coupée"
+                            isCritical -> {
+                                val sound = if (settings.alertSoundType == AlertSoundType.SENSUAL_VOICE) "Voix sensuelle" else "Bip"
+                                "$sound toutes les ${formatDelay(settings.beepIntervalSeconds)}"
+                            }
+                            else -> "Alerte si niveau ≤ ${settings.thresholdPercent}%"
                         },
                         fontSize = 12.sp,
-                        color = if (batteryInfo.isCharging) BatteryGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (batteryInfo.isCharging && settings.ignoreWhenCharging) BatteryGreen else MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    // Test / Stop Button
                     if (isBuzzerPlaying) {
                         Button(
                             onClick = onStopBeep,
@@ -223,7 +200,7 @@ fun DashboardScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(38.dp)
+                                .height(40.dp)
                                 .testTag("stop_beep_button")
                         ) {
                             Icon(imageVector = Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -239,7 +216,7 @@ fun DashboardScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(38.dp)
+                                .height(40.dp)
                                 .testTag("test_beep_button")
                         ) {
                             val icon = if (settings.alertSoundType == AlertSoundType.SENSUAL_VOICE) {
@@ -248,7 +225,7 @@ fun DashboardScreen(
                                 Icons.AutoMirrored.Filled.VolumeUp
                             }
                             val buttonText = if (settings.alertSoundType == AlertSoundType.SENSUAL_VOICE) {
-                                "Écouter la voix sensuelle"
+                                "Écouter la voix"
                             } else {
                                 "Tester le bip (${"%.1f".format(settings.beepDurationMs / 1000f)}s)"
                             }
@@ -266,7 +243,7 @@ fun DashboardScreen(
             }
         }
 
-        // Bandeau 1: Type d'alerte (Voix sensuelle féminine "Batterie déchargée" ou Bip sonore)
+        // Bandeau 1: Type d'alerte (Voix sensuelle ou Bip sonore)
         Card(
             shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
@@ -296,7 +273,7 @@ fun DashboardScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AlertSoundType.values().forEach { type ->
+                        AlertSoundType.entries.forEach { type ->
                             val isSelected = settings.alertSoundType == type
                             FilterChip(
                                 selected = isSelected,
@@ -320,7 +297,7 @@ fun DashboardScreen(
                 if (settings.alertSoundType == AlertSoundType.SENSUAL_VOICE) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Voix féminine sensuelle suave disant « Batterie déchargée »",
+                        text = "Voix féminine sensuelle disant « Batterie déchargée »",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -332,12 +309,17 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(text = "Temps du bip", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(text = "%.1f s".format(settings.beepDurationMs / 1000f), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BatteryAmber)
+                        Text(
+                            text = "%.1f s".format(settings.beepDurationMs / 1000f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BatteryAmber
+                        )
                     }
                     Slider(
-                        value = (settings.beepDurationMs / 100).toFloat(),
+                        value = (settings.beepDurationMs / 100f),
                         onValueChange = {
-                            val ms = (it.toInt() * 100).coerceIn(200, 2000)
+                            val ms = (it.roundToInt() * 100).coerceIn(200, 2000)
                             onUpdateBeepDuration(ms)
                         },
                         valueRange = 2f..20f,
@@ -348,14 +330,14 @@ fun DashboardScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(26.dp)
+                            .height(30.dp)
                             .testTag("beep_duration_slider")
                     )
                 }
             }
         }
 
-        // Bandeau 2: Barre horizontale variable pour le DÉLAI ENTRE LES ALERTES (1 min à 15 min)
+        // Bandeau 2: Délai entre les alertes (1 min à 15 min, défaut 10 min)
         Card(
             shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
@@ -393,9 +375,9 @@ fun DashboardScreen(
                 }
 
                 Slider(
-                    value = (settings.beepIntervalSeconds / 30).toFloat(),
+                    value = (settings.beepIntervalSeconds / 30f),
                     onValueChange = {
-                        val sec = (it.toInt() * 30).coerceIn(60, 900)
+                        val sec = (it.roundToInt() * 30).coerceIn(60, 900)
                         onUpdateInterval(sec)
                     },
                     valueRange = 2f..30f,
@@ -406,7 +388,7 @@ fun DashboardScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(28.dp)
+                        .height(30.dp)
                         .testTag("interval_slider")
                 )
 
@@ -416,13 +398,13 @@ fun DashboardScreen(
                 ) {
                     Text(text = "1 min", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(text = "5 min", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(text = "10 min", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(text = "10 min (défaut)", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = PrimaryBlue)
                     Text(text = "15 min", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
 
-        // Bandeau 3: Barre horizontale variable pour le SEUIL D'ALERTE (3% à 20%)
+        // Bandeau 3: Seuil d'alerte (3% à 20%)
         Card(
             shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
@@ -462,7 +444,7 @@ fun DashboardScreen(
                 Slider(
                     value = settings.thresholdPercent.toFloat(),
                     onValueChange = {
-                        val th = it.toInt().coerceIn(3, 20)
+                        val th = it.roundToInt().coerceIn(3, 20)
                         onUpdateThreshold(th)
                     },
                     valueRange = 3f..20f,
@@ -473,7 +455,7 @@ fun DashboardScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(28.dp)
+                        .height(30.dp)
                         .testTag("threshold_slider")
                 )
 
@@ -495,7 +477,6 @@ fun DashboardScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                // Surveillance continue
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -530,7 +511,6 @@ fun DashboardScreen(
                     )
                 }
 
-                // Muet si en charge
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
